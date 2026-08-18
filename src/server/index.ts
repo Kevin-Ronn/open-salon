@@ -368,6 +368,48 @@ app.openapi(meRoute, async (c) => {
 // so hardware commands can flow back to it. Authenticated with the
 // shared BRIDGE_TOKEN.
 
+// The Worker later fetch()s whatever URL is registered here to deliver
+// hardware commands, so it must not accept arbitrary values. Restrict to
+// http/https and reject obvious internal/metadata targets to avoid
+// turning the Worker into an SSRF proxy.
+function isAllowedBridgeUrl(raw: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return false;
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return false;
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+
+  if (host === "localhost" || host.endsWith(".localhost")) return false;
+  if (host === "metadata.google.internal") return false;
+
+  // IPv4 loopback / link-local / private ranges.
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    if (a === 0) return false;
+    if (a === 127) return false; // loopback
+    if (a === 169 && b === 254) return false; // link-local / metadata
+    if (a === 10) return false; // private
+    if (a === 172 && b >= 16 && b <= 31) return false; // private
+    if (a === 192 && b === 168) return false; // private
+  }
+
+  // IPv6 loopback / link-local / unique-local.
+  if (host === "::1" || host === "::") return false;
+  if (host.startsWith("fe80:")) return false;
+  if (host.startsWith("fc") || host.startsWith("fd")) return false;
+
+  return true;
+}
+
 const registerBridgeRoute = createRoute({
   method: "post",
   path: "/api/bridge/register",
@@ -384,6 +426,10 @@ const registerBridgeRoute = createRoute({
     200: {
       description: "Bridge registered",
       content: { "application/json": { schema: OkSchema } },
+    },
+    400: {
+      description: "Bridge URL rejected",
+      content: { "application/json": { schema: ErrorSchema } },
     },
     401: {
       description: "Invalid bridge token",
@@ -406,6 +452,11 @@ app.openapi(registerBridgeRoute, async (c) => {
   }
 
   const { url } = c.req.valid("json");
+
+  if (!isAllowedBridgeUrl(url)) {
+    return c.json({ error: "Invalid bridge URL" }, 400);
+  }
+
   setBridgeConnection(url, c.env.BRIDGE_TOKEN);
   console.log(`[MQTT] Bridge registered: ${url}`);
 

@@ -70,12 +70,24 @@ async function publishBridgeCommand(
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${url}${path}`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ topic, command }),
-    signal: AbortSignal.timeout(5000),
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${url}${path}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ topic, command }),
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch (error) {
+    // Network-level failure (bridge unreachable / timeout). If this was
+    // a dial-out registered URL, drop it so the next command falls back
+    // to the local bridge instead of retrying a dead bridge until the
+    // registration TTL expires.
+    if (registeredBridgeUrl === url) {
+      clearBridgeConnection();
+    }
+    throw error;
+  }
 
   if (!response.ok) {
     const body = await response.text().catch(() => "");

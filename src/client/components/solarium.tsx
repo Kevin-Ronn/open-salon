@@ -5,6 +5,8 @@ import {
   Wrench,
   Lock,
   RefreshCw,
+  Wifi,
+  WifiOff,
 } from "lucide-preact";
 
 type Bed = {
@@ -28,6 +30,12 @@ type Session = {
   duration: number;
   started_at: string;
   remaining_seconds?: number;
+};
+
+type BridgeStatus = {
+  connected: boolean;
+  url: string | null;
+  age_seconds: number | null;
 };
 
 const statusConfig: Record<
@@ -55,6 +63,7 @@ const statusConfig: Record<
 export function Solarium() {
   const [beds, setBeds] = useState<Bed[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState<number | null>(null);
   const [error, setError] = useState("");
@@ -106,9 +115,25 @@ export function Solarium() {
     }
   };
 
+  const loadBridgeStatus = async () => {
+    try {
+      const response = await fetch("/api/bridge/status");
+      if (!response.ok) {
+        setBridgeStatus(null);
+        return;
+      }
+      const data = await response.json();
+      setBridgeStatus(data);
+    } catch (err) {
+      console.error("Failed to load bridge status:", err);
+      setBridgeStatus(null);
+    }
+  };
+
   useEffect(() => {
     loadBeds(true);
     loadSessions();
+    loadBridgeStatus();
 
     const clock = window.setInterval(() => {
       setCurrentTime(Date.now());
@@ -117,6 +142,7 @@ export function Solarium() {
     const interval = window.setInterval(() => {
       loadBeds(false);
       loadSessions();
+      loadBridgeStatus();
     }, 2000);
 
     return () => {
@@ -208,13 +234,38 @@ export function Solarium() {
           </div>
         </div>
 
-        <button
-          onClick={() => loadBeds()}
-          className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm font-medium hover:bg-muted"
-        >
-          <RefreshCw className="h-4 w-4" />
-          Refresh
-        </button>
+        <div className="flex items-center gap-3">
+          {/* On-site MQTT bridge connectivity */}
+          <div
+            className={`flex items-center gap-2 rounded-md border px-3 py-2 text-sm font-medium ${
+              bridgeStatus?.connected
+                ? "border-green-200 bg-green-50 text-green-700"
+                : "border-gray-200 bg-gray-50 text-gray-500"
+            }`}
+            title={
+              bridgeStatus?.connected
+                ? `Bridge connected${
+                    bridgeStatus.url ? ` (${bridgeStatus.url})` : ""
+                  }`
+                : "On-site MQTT bridge not connected"
+            }
+          >
+            {bridgeStatus?.connected ? (
+              <Wifi className="h-4 w-4" />
+            ) : (
+              <WifiOff className="h-4 w-4" />
+            )}
+            {bridgeStatus?.connected ? "Bridge online" : "Bridge offline"}
+          </div>
+
+          <button
+            onClick={() => loadBeds()}
+            className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm font-medium hover:bg-muted"
+          >
+            <RefreshCw className="h-4 w-4" />
+            Refresh
+          </button>
+        </div>
       </div>
 
       {/* Error */}
