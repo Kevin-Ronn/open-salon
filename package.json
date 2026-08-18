@@ -7,6 +7,7 @@
     "dev": "wrangler d1 execute open-salon-db --local --file=src/server/schema.sql && concurrently -n ui,api -c cyan,green \"vite\" \"wrangler dev --port 8787\"",
     "build": "vite build",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "test": "node --test \"test/*.test.mjs\"",
     "deploy": "npm run build && wrangler deploy",
     "migrate": "node scripts/migrate.mjs",
     "migrate:remote": "node scripts/migrate.mjs --remote",

@@ -11,3 +11,4 @@ data.db-wal
 *.backup
 *.backup-*
 *.before-*
+test/.build
