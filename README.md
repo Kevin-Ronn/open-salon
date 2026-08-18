@@ -205,6 +205,11 @@ products             (id, name, brand, category, sku, price, cost, stock,
 
 Open-source salon management software, free appointment booking software, open-source Salonist alternative, open-source Fresha alternative, free barbershop scheduling software, open-source Square Appointments alternative, open-source Vagaro alternative, free spa management software, open-source Booksy alternative, salon booking app, appointment scheduling software, staff scheduling software, beauty salon management, open-source booking system, free nail salon software, tattoo studio management, pet grooming software, self-hosted appointment booking, open-source salon POS, free yoga studio software, physiotherapy scheduling software, tutoring booking software, med spa management software.
 
+## Documentation
+
+- [Production deployment](docs/deployment.md) — D1 setup, secrets, Stripe webhook, admin user, deploy and rollback.
+- [MQTT bridge architecture](docs/mqtt-bridge.md) — how the on-site hardware bridge dials out to the Worker.
+
 ## Community & Contributions
 
 This project is part of the [OpenClaw](https://github.com/openclaw/openclaw) ecosystem. Contributions are welcome — open an issue or submit a PR.
