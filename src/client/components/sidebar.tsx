@@ -1,5 +1,5 @@
 import { useApp } from "../context";
-import { Scissors, LayoutDashboard, CalendarDays, Clock, Users, UserCog, Sparkles, Package } from "lucide-preact";
+import { Scissors, LayoutDashboard, CalendarDays, Clock, Users, UserCog, Sparkles, Package, Sun, LogOut } from "lucide-preact";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
@@ -13,10 +13,16 @@ const navItems: { view: View; path: string; label: string; icon: typeof LayoutDa
   { view: "staff", path: "/staff", label: "Staff", icon: UserCog },
   { view: "services", path: "/services", label: "Services", icon: Sparkles },
   { view: "products", path: "/products", label: "Products", icon: Package },
+  { view: "solarium", path: "/solarium", label: "Solarium", icon: Sun },
 ];
 
 export function Sidebar({ currentView }: { currentView: View }) {
   const { navigate, stats } = useApp();
+
+  const handleLogout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    window.location.reload();
+  };
 
   return (
     <aside className="flex h-screen w-60 flex-col border-r bg-sidebar">
@@ -64,6 +70,15 @@ export function Sidebar({ currentView }: { currentView: View }) {
           <div className="text-lg font-bold text-sidebar-foreground">{stats.upcoming_appointments}</div>
           <div className="text-xs text-muted-foreground">Upcoming</div>
         </div>
+      </div>
+      <div className="border-t px-2 py-2">
+        <button
+          onClick={handleLogout}
+          className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+        >
+          <LogOut className="h-4 w-4" />
+          <span>Sign out</span>
+        </button>
       </div>
     </aside>
   );

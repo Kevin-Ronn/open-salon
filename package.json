@@ -5,7 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler d1 execute open-salon-db --local --file=src/server/schema.sql && concurrently -n ui,api -c cyan,green \"vite\" \"wrangler dev --port 8787\"",
-    "build": "vite build"
+    "build": "vite build",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "deploy": "npm run build && wrangler deploy",
+    "migrate": "node scripts/migrate.mjs",
+    "migrate:remote": "node scripts/migrate.mjs --remote",
+    "mqtt-bridge": "node scripts/mqtt-bridge.mjs"
   },
   "dependencies": {
     "@clawnify/app": "^0.1.0",
@@ -20,28 +25,26 @@
     "@radix-ui/react-slot": "^1.2.4",
     "@radix-ui/react-tabs": "^1.1.13",
     "@radix-ui/react-tooltip": "^1.2.8",
-    "@tailwindcss/vite": "^4.2.2",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.0",
     "hono": "^4.6.0",
     "lucide-preact": "^0.575.0",
     "lucide-react": "^1.7.0",
+    "mqtt": "^5.15.2",
     "preact": "^10.25.0",
+    "stripe": "^22.5.0",
     "tailwind-merge": "^2.2.0",
-    "tailwindcss": "^4.2.2",
     "zod": "^3.24.0"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260801.1",
     "@preact/preset-vite": "^2.9.0",
+    "@tailwindcss/vite": "^4.2.2",
+    "@types/react": "^19.0.0",
     "concurrently": "^9.0.0",
+    "tailwindcss": "^4.2.2",
     "typescript": "^5.7.0",
     "vite": "^6.0.0",
     "wrangler": "^4.0.0"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild",
-      "workerd"
-    ]
   }
 }

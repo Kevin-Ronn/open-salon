@@ -94,6 +94,83 @@ CREATE TABLE IF NOT EXISTS products (
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
 );
+-- Solarium locations
+CREATE TABLE IF NOT EXISTS locations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  city TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+
+INSERT OR IGNORE INTO locations (id, name, city, address)
+VALUES
+  (1, 'Enköping 1', 'Enköping', ''),
+  (2, 'Enköping 2', 'Enköping', '');
+
+-- Solarium rooms
+CREATE TABLE IF NOT EXISTS rooms (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1,
+  location_id INTEGER REFERENCES locations(id),
+  created_at TEXT DEFAULT (datetime('now'))
+);
+
+-- Solarium beds
+CREATE TABLE IF NOT EXISTS beds (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'available',
+  machine_state TEXT NOT NULL DEFAULT 'idle',
+  occupancy INTEGER NOT NULL DEFAULT 0,
+  fault TEXT NOT NULL DEFAULT '',
+  last_seen TEXT DEFAULT '',
+  lamp_hours INTEGER DEFAULT 0,
+  last_service TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now'))
+);
+
+-- Controlled doors
+CREATE TABLE IF NOT EXISTS doors (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  room_id INTEGER REFERENCES rooms(id) ON DELETE CASCADE,
+  location_id INTEGER REFERENCES locations(id),
+  name TEXT NOT NULL,
+  mqtt_topic TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'locked',
+  last_opened TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now'))
+);
+
+-- Tanning sessions
+CREATE TABLE IF NOT EXISTS sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  bed_id INTEGER NOT NULL REFERENCES beds(id) ON DELETE CASCADE,
+  appointment_id INTEGER REFERENCES appointments(id) ON DELETE SET NULL,
+  duration INTEGER NOT NULL DEFAULT 10,
+  status TEXT NOT NULL DEFAULT 'scheduled',
+  started_at TEXT DEFAULT '',
+  finished_at TEXT DEFAULT '',
+  payment_status TEXT NOT NULL DEFAULT 'unpaid',
+  payment_provider TEXT DEFAULT '',
+  payment_id TEXT DEFAULT '',
+  remaining_seconds INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+
+-- Door access history
+CREATE TABLE IF NOT EXISTS access_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+  door_id INTEGER REFERENCES doors(id) ON DELETE CASCADE,
+  action TEXT NOT NULL,
+  timestamp TEXT DEFAULT (datetime('now'))
+);
 
 -- Auto-incrementing identifier counter
 CREATE TABLE IF NOT EXISTS _meta (
@@ -137,6 +214,28 @@ VALUES
   (3, 'Moisturizing Cream', 'SkinLux', 'Skin Care', 32.99, 16.00, 18),
   (4, 'Essential Oil Set', 'AromaPlus', 'Wellness', 45.99, 22.00, 12);
 
+-- Example solarium setup
+INSERT OR IGNORE INTO rooms (id, name, description, location_id)
+VALUES
+  (1, 'Solarium Room 1', '', 1),
+  (2, 'Solarium Room 1', '', 2);
+
+INSERT OR IGNORE INTO beds (id, room_id, name)
+VALUES
+  (1, 1, 'Bed 1'),
+  (2, 2, 'Bed 1');
+
+INSERT OR IGNORE INTO doors (
+  id,
+  room_id,
+  location_id,
+  name,
+  mqtt_topic
+)
+VALUES
+  (1, NULL, 1, 'Main Entrance', 'solarium/frontdoor'),
+  (2, NULL, 2, 'Main Entrance', 'solarium/enkoping2/frontdoor');
+
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_appointments_client ON appointments(client_id);
 CREATE INDEX IF NOT EXISTS idx_appointments_staff ON appointments(staff_id);
@@ -149,3 +248,73 @@ CREATE INDEX IF NOT EXISTS idx_blocked_slots_date ON blocked_slots(blocked_date)
 CREATE INDEX IF NOT EXISTS idx_clients_name ON clients(name);
 CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
 CREATE INDEX IF NOT EXISTS idx_services_category ON services(category);
+CREATE INDEX IF NOT EXISTS idx_beds_room ON beds(room_id);
+CREATE INDEX IF NOT EXISTS idx_beds_status ON beds(status);
+CREATE INDEX IF NOT EXISTS idx_doors_room ON doors(room_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_client ON sessions(client_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_bed ON sessions(bed_id);
+CREATE INDEX IF NOT EXISTS idx_access_logs_door ON access_logs(door_id);
+
+-- Solarium pricing (server-side source of truth, in öre per minute)
+CREATE TABLE IF NOT EXISTS solarium_prices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  location_id INTEGER REFERENCES locations(id),
+  price_per_minute INTEGER NOT NULL DEFAULT 600,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+
+INSERT OR IGNORE INTO solarium_prices (id, location_id, price_per_minute)
+VALUES
+  (1, 1, 600),
+  (2, 2, 600);
+
+-- Admin authentication
+CREATE TABLE IF NOT EXISTS admin_users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS admin_sessions (
+  token_hash TEXT PRIMARY KEY,
+  admin_user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_sessions_user
+ON admin_sessions(admin_user_id);
+
+-- Smart Gate control for solarium beds
+CREATE TABLE IF NOT EXISTS smart_gates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bed_id INTEGER NOT NULL UNIQUE REFERENCES beds(id) ON DELETE CASCADE,
+  door_status TEXT NOT NULL DEFAULT 'closed',
+  lock_status TEXT NOT NULL DEFAULT 'locked',
+  last_opened_at TEXT,
+  last_closed_at TEXT,
+  updated_at TEXT DEFAULT (datetime('now')),
+  created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_smart_gates_bed
+ON smart_gates(bed_id);
+
+-- Create a Smart Gate for every existing bed
+INSERT OR IGNORE INTO smart_gates (bed_id)
+SELECT id FROM beds;
+CREATE INDEX IF NOT EXISTS idx_sessions_status
+ON sessions(status);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_active_bed
+ON sessions(bed_id, status);
+
+-- At most one live (not yet finished/cancelled) session per bed.
+-- This is the database-level backstop against double-booking races.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_one_live_per_bed
+ON sessions(bed_id)
+WHERE status IN ('payment_pending', 'waiting', 'active');
+
