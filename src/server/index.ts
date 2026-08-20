@@ -173,7 +173,7 @@ const PUBLIC_API_PATTERNS: Array<[string, RegExp]> = [
   ["POST", /^\/api\/solarium\/sessions$/],
   ["PUT", /^\/api\/solarium\/sessions\/\d+\/finish$/],
   ["POST", /^\/api\/payments\/create$/],
-  ["POST", /^\/api\/payments\/webhook$/],
+  ["POST", /^\/api\/stripe\/webhook$/],
   ["POST", /^\/api\/auth\/login$/],
   ["POST", /^\/api\/auth\/logout$/],
   // Returns { authenticated: false } for anonymous callers.
@@ -3601,7 +3601,7 @@ app.openapi(getCheckoutStatus, async (c) => {
 
 const stripeWebhook = createRoute({
   method: "post",
-  path: "/api/payments/webhook",
+  path: "/api/stripe/webhook",
   responses: {
     200: {
       description: "Webhook received",

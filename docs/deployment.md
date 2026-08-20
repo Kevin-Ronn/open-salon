@@ -79,8 +79,12 @@ the database.
 
 In the Stripe dashboard, create a webhook for the production URL:
 
-- Endpoint: `https://<your-worker-domain>/api/payments/webhook`
-- Event: `checkout.session.completed`
+- Endpoint: `https://<your-worker-domain>/api/stripe/webhook`
+- Events (all four are handled by the Worker):
+  - `checkout.session.completed`
+  - `payment_intent.succeeded`
+  - `payment_intent.payment_failed`
+  - `payment_intent.canceled`
 
 Copy the signing secret into `STRIPE_WEBHOOK_SECRET` (step 3). The
 webhook is the authoritative payment confirmation; the booking page also
