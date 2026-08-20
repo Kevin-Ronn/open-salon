@@ -299,7 +299,7 @@ app.openapi(loginRoute, async (c) => {
      WHERE expires_at <= datetime('now')`,
   );
 
-  c.header("Set-Cookie", sessionCookie(token));
+  c.header("Set-Cookie", sessionCookie(token, new URL(c.req.url).protocol === "https:"));
   return c.json({ ok: true }, 200);
 });
 
@@ -322,7 +322,7 @@ app.openapi(logoutRoute, async (c) => {
       [await hashToken(token)],
     );
   }
-  c.header("Set-Cookie", clearSessionCookie());
+  c.header("Set-Cookie", clearSessionCookie(new URL(c.req.url).protocol === "https:"));
   return c.json({ ok: true }, 200);
 });
 

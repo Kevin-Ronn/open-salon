@@ -105,14 +105,19 @@ export function sessionExpiry(): string {
     .substring(0, 19);
 }
 
-export function sessionCookie(token: string): string {
-  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${
-    SESSION_TTL_DAYS * 24 * 60 * 60
-  }`;
+// Secure is set when the request arrived over HTTPS (production);
+// local dev and tests run over plain HTTP, where browsers reject
+// Secure cookies.
+export function sessionCookie(token: string, secure: boolean): string {
+  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax${
+    secure ? "; Secure" : ""
+  }; Max-Age=${SESSION_TTL_DAYS * 24 * 60 * 60}`;
 }
 
-export function clearSessionCookie(): string {
-  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+export function clearSessionCookie(secure: boolean): string {
+  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax${
+    secure ? "; Secure" : ""
+  }; Max-Age=0`;
 }
 
 export function parseCookies(header: string | undefined): Record<string, string> {
