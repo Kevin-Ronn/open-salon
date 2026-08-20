@@ -10,7 +10,7 @@ not_found_handling = "single-page-application"
 [[d1_databases]]
 binding = "DB"
 database_name = "open-salon-db"
-database_id = "local"
+database_id = "82641f81-29ff-4ef8-9b99-8f65e0c3de86"
 
 [triggers]
 crons = ["* * * * *"]
