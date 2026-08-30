@@ -5,6 +5,40 @@ Open Salon runs as a single Cloudflare Worker with Workers Assets
 on-site MQTT bridge is deployed separately — see
 [mqtt-bridge.md](./mqtt-bridge.md).
 
+## Security overview
+
+The Worker implements:
+
+- **Admin authentication**: PBKDF2 password hashes, opaque session
+  tokens stored hashed in D1, delivered via HttpOnly cookie. The
+  `Secure` flag is set when the request arrives over HTTPS so
+  production cookies are protected.
+- **Session capability tokens**: every solarium session has a random
+  token returned to the customer on creation. Only the SHA-256 hash
+  is stored server-side; the plaintext is required for `GET/PUT
+  /api/solarium/sessions/:id[/{finish,cancel,activate}]`. Sequential
+  session ids are not sufficient to read or finish a session.
+- **Per-IP rate limiting**: `/api/auth/login`, `/api/clients`, and
+  `/api/payments/create` are capped via a D1-backed counter
+  (`rate_limit_buckets` table). Returns HTTP 429 with `Retry-After`.
+- **Security headers**: every response carries `X-Content-Type-Options`,
+  `Referrer-Policy`, `X-Frame-Options`, `Cross-Origin-Opener-Policy`,
+  and a tight `Permissions-Policy`. HTML responses additionally carry
+  `Content-Security-Policy` and `Strict-Transport-Security`.
+- **Bridge authentication**: hardware-control endpoints share the
+  `BRIDGE_TOKEN` secret, validated timing-safely. The bridge
+  registration endpoint validates URL schemes and rejects loopback /
+  link-local / private IP ranges to prevent SSRF.
+
+## CI
+
+`.github/workflows/ci.yml` validates every push to `main`, `master`,
+or `solarium-system` and every pull request. The workflow runs
+`npm run typecheck`, `npm test`, and `npm run build` for the web/Worker
+side, plus `flutter pub get` / `flutter analyze` / `flutter test` for
+the Flutter customer app. CI is validation-only; deployment is manual
+via `npm run deploy`.
+
 ## Prerequisites
 
 - A Cloudflare account with Workers and D1 enabled.
