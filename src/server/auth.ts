@@ -96,6 +96,19 @@ export async function hashToken(token: string): Promise<string> {
   return toBase64(new Uint8Array(digest));
 }
 
+// Timing-safe verification of a bearer token against a stored hash.
+// `storedHash` and `hashToken(provided)` both go through SHA-256, so
+// their string lengths are always equal — equal-length pre-condition
+// for the timing-safe compare below.
+export async function verifyTokenHash(
+  storedHash: string,
+  provided: string,
+): Promise<boolean> {
+  if (!storedHash || !provided) return false;
+  const expected = await hashToken(provided);
+  return timingSafeEqual(expected, storedHash);
+}
+
 export function sessionExpiry(): string {
   return new Date(
     Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000,

@@ -160,6 +160,13 @@ CREATE TABLE IF NOT EXISTS sessions (
   payment_provider TEXT DEFAULT '',
   payment_id TEXT DEFAULT '',
   remaining_seconds INTEGER NOT NULL DEFAULT 0,
+  -- SHA-256 hash of the capability token issued to the customer at
+  -- session creation. Only the hash is stored. The plaintext token
+  -- is returned once in the creation response and never persisted.
+  -- Required (unless the caller is an admin) to read or finish the
+  -- session through the public endpoints, so sequential session ids
+  -- cannot be enumerated by strangers.
+  session_token_hash TEXT NOT NULL DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
 );
 
@@ -311,6 +318,9 @@ ON sessions(status);
 
 CREATE INDEX IF NOT EXISTS idx_sessions_active_bed
 ON sessions(bed_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_token_hash
+ON sessions(session_token_hash);
 
 -- At most one live (not yet finished/cancelled) session per bed.
 -- This is the database-level backstop against double-booking races.

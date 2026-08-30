@@ -23,6 +23,7 @@ import {
   sessionExpiry,
   timingSafeEqual,
   verifyPassword,
+  verifyTokenHash,
 } from "./auth";
 type Env = {
   Bindings: {
@@ -167,11 +168,13 @@ const PUBLIC_API_PATTERNS: Array<[string, RegExp]> = [
   ["GET", /^\/api\/solarium\/beds$/],
   ["GET", /^\/api\/solarium\/prices$/],
   ["GET", /^\/api\/solarium\/sessions\/\d+$/],
+  ["PUT", /^\/api\/solarium\/sessions\/\d+\/finish$/],
+  ["PUT", /^\/api\/solarium\/sessions\/\d+\/cancel$/],
+  ["PUT", /^\/api\/solarium\/sessions\/\d+\/activate$/],
   ["POST", /^\/api\/clients$/],
   ["GET", /^\/api\/clients\/lookup$/],
   ["GET", /^\/api\/payments\/checkout\/[^/]+$/],
   ["POST", /^\/api\/solarium\/sessions$/],
-  ["PUT", /^\/api\/solarium\/sessions\/\d+\/finish$/],
   ["POST", /^\/api\/payments\/create$/],
   ["POST", /^\/api\/stripe\/webhook$/],
   ["POST", /^\/api\/auth\/login$/],
@@ -209,6 +212,38 @@ async function isAdminSession(
 
   if (!session) return false;
   return session.expires_at > utcNowString();
+}
+
+// Authorize a request to act on a single session.
+//
+// Accepts either:
+//   - an admin session cookie, OR
+//   - an `X-Session-Token` header whose SHA-256 hash matches the
+//     stored `session_token_hash` for the requested session id.
+//
+// Returns true when authorized. Returns false for unknown sessions so
+// callers can respond 401 without leaking whether a particular id
+// exists.
+async function isAuthorizedForSession(
+  c: { req: { header: (name: string) => string | undefined } },
+  sessionId: number,
+): Promise<boolean> {
+  if (await isAdminSession(c.req.header("Cookie"))) {
+    return true;
+  }
+
+  const provided = c.req.header("X-Session-Token");
+  if (!provided) return false;
+
+  const row = await get<{ session_token_hash: string }>(
+    `SELECT session_token_hash
+     FROM sessions
+     WHERE id = ?`,
+    [sessionId],
+  );
+  if (!row || !row.session_token_hash) return false;
+
+  return verifyTokenHash(row.session_token_hash, provided);
 }
 
 app.use("/api/*", async (c, next) => {
@@ -2340,6 +2375,14 @@ const getSession = createRoute({
         },
       },
     },
+    401: {
+      description: "Unauthorized — admin cookie or valid X-Session-Token required",
+      content: {
+        "application/json": {
+          schema: ErrorSchema,
+        },
+      },
+    },
     404: {
       description: "Session not found",
       content: {
@@ -2355,6 +2398,11 @@ app.openapi(getSession, async (c) => {
   await cleanupExpiredSolariumSessions(c.env);
 
   const { id } = c.req.valid("param");
+  const sessionId = Number(id);
+
+  if (!(await isAuthorizedForSession(c, sessionId))) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
 
   const session = await get<SessionRow>(
     `SELECT
@@ -2365,7 +2413,7 @@ app.openapi(getSession, async (c) => {
      LEFT JOIN clients c ON c.id = s.client_id
      LEFT JOIN beds b ON b.id = s.bed_id
      WHERE s.id = ?`,
-    [id],
+    [sessionId],
   );
 
   if (!session) {
@@ -2394,6 +2442,14 @@ const cancelSession = createRoute({
         },
       },
     },
+    401: {
+      description: "Unauthorized — admin cookie or valid X-Session-Token required",
+      content: {
+        "application/json": {
+          schema: ErrorSchema,
+        },
+      },
+    },
     404: {
       description: "Session not found",
       content: {
@@ -2415,6 +2471,11 @@ const cancelSession = createRoute({
 
 app.openapi(cancelSession, async (c) => {
   const { id } = c.req.valid("param");
+  const sessionId = Number(id);
+
+  if (!(await isAuthorizedForSession(c, sessionId))) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
 
   const session = await get<{
     id: number;
@@ -2425,7 +2486,7 @@ app.openapi(cancelSession, async (c) => {
     `SELECT id, bed_id, status, payment_id
      FROM sessions
      WHERE id = ?`,
-    [id],
+    [sessionId],
   );
 
   if (!session) {
@@ -2688,6 +2749,11 @@ if (bed.status !== "available") {
   // The customer's time does NOT start yet.
   const remainingSeconds = duration * 60;
 
+  // Capability token: random hex, stored hashed. Returned once to the
+  // caller so the legitimate customer can poll/finish the session.
+  const sessionToken = generateToken();
+  const sessionTokenHash = await hashToken(sessionToken);
+
   let sessionId: number;
   try {
     const result = await run(
@@ -2698,15 +2764,17 @@ if (bed.status !== "available") {
         duration,
         remaining_seconds,
         status,
-        started_at
+        started_at,
+        session_token_hash
       )
-      VALUES (?, ?, ?, ?, ?, 'waiting', '')`,
+      VALUES (?, ?, ?, ?, ?, 'waiting', '', ?)`,
       [
         body.client_id,
         body.bed_id,
         appointmentId,
         duration,
         remainingSeconds,
+        sessionTokenHash,
       ],
     );
     sessionId = result.lastInsertRowid;
@@ -2768,7 +2836,7 @@ if (bed.status !== "available") {
 
   const session = await getSessionWithJoins(sessionId);
 
-  return c.json({ session }, 201);
+  return c.json({ session, session_token: sessionToken }, 201);
 });
 
 // ── Activate session when occupancy is detected ────────────────
@@ -2787,6 +2855,14 @@ const activateSolariumSession = createRoute({
           schema: z.object({
             session: z.any(),
           }),
+        },
+      },
+    },
+    401: {
+      description: "Unauthorized — admin cookie or valid X-Session-Token required",
+      content: {
+        "application/json": {
+          schema: ErrorSchema,
         },
       },
     },
@@ -2811,6 +2887,11 @@ const activateSolariumSession = createRoute({
 
 app.openapi(activateSolariumSession, async (c) => {
   const { id } = c.req.valid("param");
+  const sessionId = Number(id);
+
+  if (!(await isAuthorizedForSession(c, sessionId))) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
 
   const session = await get<{
     id: number;
@@ -2827,7 +2908,7 @@ app.openapi(activateSolariumSession, async (c) => {
       remaining_seconds
      FROM sessions
      WHERE id = ?`,
-    [id],
+    [sessionId],
   );
 
   if (!session) {
@@ -3046,6 +3127,14 @@ const finishSolariumSession = createRoute({
         },
       },
     },
+    401: {
+      description: "Unauthorized — admin cookie or valid X-Session-Token required",
+      content: {
+        "application/json": {
+          schema: ErrorSchema,
+        },
+      },
+    },
     404: {
       description: "Session not found",
       content: {
@@ -3067,6 +3156,11 @@ const finishSolariumSession = createRoute({
 
 app.openapi(finishSolariumSession, async (c) => {
   const { id } = c.req.valid("param");
+  const sessionId = Number(id);
+
+  if (!(await isAuthorizedForSession(c, sessionId))) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
 
   const session = await get<{
     id: number;
@@ -3083,7 +3177,7 @@ app.openapi(finishSolariumSession, async (c) => {
        duration
      FROM sessions
      WHERE id = ?`,
-    [id],
+    [sessionId],
   );
 
   if (!session) {
@@ -3391,6 +3485,10 @@ app.openapi(createSolariumPayment, async (c) => {
   const pricePerMinute = priceRow?.price_per_minute ?? 600;
   const amount = body.duration * pricePerMinute;
 
+  // Capability token, same scheme as the admin session-creation flow.
+  const sessionToken = generateToken();
+  const sessionTokenHash = await hashToken(sessionToken);
+
   let sessionId: number;
   try {
     const result = await run(
@@ -3404,14 +3502,16 @@ app.openapi(createSolariumPayment, async (c) => {
          started_at,
          payment_status,
          payment_provider,
-         payment_id
+         payment_id,
+         session_token_hash
        )
-       VALUES (?, ?, NULL, ?, ?, 'payment_pending', '', 'pending', 'stripe', '')`,
+       VALUES (?, ?, NULL, ?, ?, 'payment_pending', '', 'pending', 'stripe', '', ?)`,
       [
         body.client_id,
         body.bed_id,
         body.duration,
         body.duration * 60,
+        sessionTokenHash,
       ],
     );
     sessionId = Number(result.lastInsertRowid);
@@ -3500,6 +3600,7 @@ app.openapi(createSolariumPayment, async (c) => {
         amount,
         currency: "sek",
         price_per_minute: pricePerMinute,
+        session_token: sessionToken,
       },
       201,
     );
