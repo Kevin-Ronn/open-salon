@@ -26,6 +26,7 @@ import {
   verifyTokenHash,
 } from "./auth";
 import { clientIp, rateLimit } from "./rate_limit";
+import { applySecurityHeaders } from "./security_headers";
 type Env = {
   Bindings: {
     DB: D1Database;
@@ -3906,8 +3907,23 @@ app.openapi(stripeWebhook, async (c) => {
   }
 });
 
+// Wrap the underlying fetch with security headers. We do this as a
+// post-processing step instead of a middleware because every response
+// — API JSON and asset HTML alike — needs the same hardening, and
+// asset responses are served by the framework outside its middleware
+// chain.
+async function fetchWithSecurity(
+  request: Request,
+  env: Env["Bindings"],
+  ctx: ExecutionContext,
+): Promise<Response> {
+  const response = await app.fetch(request, env, ctx);
+  const contentType = response.headers.get("Content-Type");
+  return applySecurityHeaders(response, contentType ?? undefined);
+}
+
 const worker = {
-  fetch: app.fetch,
+  fetch: fetchWithSecurity,
 
   async scheduled(_controller: ScheduledController, env: Env["Bindings"], _ctx: ExecutionContext) {
     initDB(env);
