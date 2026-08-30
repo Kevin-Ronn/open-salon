@@ -23,6 +23,28 @@ interface Session {
 
 const DEFAULT_PRICE_PER_MINUTE = 600; // öre, fallback until prices load
 
+// Read the per-session capability token we stored before redirecting
+// to Stripe. Returns null if sessionStorage is unavailable or the
+// token is missing.
+function readSessionToken(sessionId: number): string | null {
+  try {
+    return window.sessionStorage.getItem(
+      `solarium_session_token_${sessionId}`,
+    );
+  } catch {
+    return null;
+  }
+}
+
+// Build request headers for a session-scoped call. Includes the
+// capability token if we still have it; otherwise the request will
+// fall back to whatever admin cookie the browser carries.
+function sessionHeaders(sessionId: number): Record<string, string> {
+  const token = readSessionToken(sessionId);
+  if (!token) return {};
+  return { "X-Session-Token": token };
+}
+
 export function CustomerBooking() {
   const [beds, setBeds] = useState<Bed[]>([]);
   const [selectedLocationId, setSelectedLocationId] = useState<number | null>(null);
@@ -121,6 +143,7 @@ export function CustomerBooking() {
         if (data.status === "complete" && data.session_id) {
           const sessionResponse = await fetch(
             `/api/solarium/sessions/${data.session_id}`,
+            { headers: sessionHeaders(data.session_id) },
           );
           const sessionData = await sessionResponse.json();
           if (sessionData.session) {
@@ -238,6 +261,7 @@ export function CustomerBooking() {
       try {
         const response = await fetch(
           `/api/solarium/sessions/${session.id}`,
+          { headers: sessionHeaders(session.id) },
         );
 
         if (!response.ok) return;
@@ -353,6 +377,25 @@ export function CustomerBooking() {
         );
       }
 
+      // Persist the session token for the return-from-Stripe handler
+      // below. sessionStorage survives the same-tab Stripe redirect
+      // but does not leak across tabs.
+      if (
+        typeof paymentData.session_id === "number" &&
+        typeof paymentData.session_token === "string"
+      ) {
+        try {
+          window.sessionStorage.setItem(
+            `solarium_session_token_${paymentData.session_id}`,
+            paymentData.session_token,
+          );
+        } catch {
+          // sessionStorage unavailable — degrade gracefully. The
+          // customer will still be able to finish the session from
+          // the admin tools.
+        }
+      }
+
       // Redirect to Stripe Checkout. The success redirect brings the
       // customer back to /book?paid=1&session=...
       window.location.href = paymentData.checkout_url;
@@ -375,7 +418,10 @@ export function CustomerBooking() {
     try {
       const response = await fetch(
         `/api/solarium/sessions/${session.id}/activate`,
-        { method: "PUT" },
+        {
+          method: "PUT",
+          headers: sessionHeaders(session.id),
+        },
       );
 
       const data = await response.json();
@@ -410,6 +456,7 @@ export function CustomerBooking() {
         `/api/solarium/sessions/${session.id}/finish`,
         {
           method: "PUT",
+          headers: sessionHeaders(session.id),
         },
       );
 
@@ -436,6 +483,15 @@ export function CustomerBooking() {
       setName("");
       setPhone("");
       setElapsedSeconds(0);
+
+      // Drop the per-session token now that the session is finished.
+      try {
+        window.sessionStorage.removeItem(
+          `solarium_session_token_${session.id}`,
+        );
+      } catch {
+        // best-effort
+      }
 
       setMessage(
         `Session finished. ${finalMinutes} min — ${finalPrice} kr. Thank you!`,

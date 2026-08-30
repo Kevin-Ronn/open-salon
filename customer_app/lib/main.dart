@@ -6,9 +6,15 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_stripe/flutter_stripe.dart';
 
+import 'support/kundtjanst_bubble.dart';
+
 const apiBaseUrl = 'http://127.0.0.1:8787';
 const purple = Color(0xFF7C3AED);
 const lightPurple = Color(0xFFF1EAFE);
+
+/// Per-session capability token storage key. Each session id maps to
+/// the token returned by /api/payments/create.
+String sessionTokenKey(int sessionId) => 'session_token_$sessionId';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -119,7 +125,12 @@ class _MainNavigationState extends State<MainNavigation> {
   Widget build(BuildContext context) {
     return Scaffold(
       extendBody: true,
-      body: IndexedStack(index: index, children: pages),
+      body: Stack(
+        children: [
+          IndexedStack(index: index, children: pages),
+          const KundtjanstBubble(),
+        ],
+      ),
       bottomNavigationBar: Container(
         margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         decoration: BoxDecoration(
@@ -2209,6 +2220,12 @@ class _BokningPageState extends State<BokningPage> {
 
       final sessionId = data['session_id'] as int?;
 
+      // Capability token returned once by the server. Required by the
+      // public session endpoints (GET/:id, PUT/finish) so the customer
+      // app can poll and finish its own session without an admin
+      // session.
+      final sessionToken = data['session_token'] as String?;
+
       if (publishableKey == null || publishableKey.isEmpty) {
         throw Exception('Stripe publishable key saknas.');
       }
@@ -2219,6 +2236,10 @@ class _BokningPageState extends State<BokningPage> {
 
       if (sessionId == null) {
         throw Exception('Betalningssession saknas.');
+      }
+
+      if (sessionToken == null || sessionToken.isEmpty) {
+        throw Exception('Sessionstoken saknas.');
       }
 
       Stripe.publishableKey = publishableKey;
@@ -2242,12 +2263,15 @@ class _BokningPageState extends State<BokningPage> {
 
       await prefs.setInt('senaste_plats_id', widget.plats.id);
 
+      await prefs.setString(sessionTokenKey(sessionId), sessionToken);
+
       if (!mounted) return;
 
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => VantarPage(
             sessionId: sessionId,
+            sessionToken: sessionToken,
             platsnamn: widget.plats.namn,
             bednamn: 'Bed 1',
             tid: tid,
@@ -2580,6 +2604,7 @@ class Tidsvaljare extends StatelessWidget {
 
 class VantarPage extends StatefulWidget {
   final int sessionId;
+  final String? sessionToken;
   final String platsnamn;
   final String bednamn;
   final int tid;
@@ -2587,6 +2612,7 @@ class VantarPage extends StatefulWidget {
   const VantarPage({
     super.key,
     required this.sessionId,
+    this.sessionToken,
     required this.platsnamn,
     required this.bednamn,
     required this.tid,
@@ -2619,8 +2645,13 @@ class _VantarPageState extends State<VantarPage> {
 
   Future<void> kontrolleraSession() async {
     try {
+      final headers = <String, String>{};
+      if (widget.sessionToken != null && widget.sessionToken!.isNotEmpty) {
+        headers['X-Session-Token'] = widget.sessionToken!;
+      }
       final svar = await http.get(
         Uri.parse('$apiBaseUrl/api/solarium/sessions/${widget.sessionId}'),
+        headers: headers,
       );
 
       if (svar.statusCode != 200) return;
@@ -2638,6 +2669,7 @@ class _VantarPageState extends State<VantarPage> {
           MaterialPageRoute(
             builder: (_) => AktivSessionPage(
               sessionId: widget.sessionId,
+              sessionToken: widget.sessionToken,
               platsnamn: widget.platsnamn,
               bednamn: widget.bednamn,
               tid: widget.tid,
@@ -2701,6 +2733,7 @@ class _VantarPageState extends State<VantarPage> {
 
 class AktivSessionPage extends StatefulWidget {
   final int sessionId;
+  final String? sessionToken;
   final String platsnamn;
   final String bednamn;
   final int tid;
@@ -2709,6 +2742,7 @@ class AktivSessionPage extends StatefulWidget {
   const AktivSessionPage({
     super.key,
     required this.sessionId,
+    this.sessionToken,
     required this.platsnamn,
     required this.bednamn,
     required this.tid,
@@ -2756,15 +2790,24 @@ class _AktivSessionPageState extends State<AktivSessionPage> {
     });
 
     try {
+      final headers = <String, String>{};
+      if (widget.sessionToken != null && widget.sessionToken!.isNotEmpty) {
+        headers['X-Session-Token'] = widget.sessionToken!;
+      }
       final svar = await http.put(
         Uri.parse(
           '$apiBaseUrl/api/solarium/sessions/${widget.sessionId}/finish',
         ),
+        headers: headers,
       );
 
       if (svar.statusCode != 200) {
         throw Exception('Kunde inte avsluta sessionen.');
       }
+
+      // Token is single-purpose; drop it once the session is finished.
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(sessionTokenKey(widget.sessionId));
 
       if (!mounted) return;
 
