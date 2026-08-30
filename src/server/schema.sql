@@ -322,6 +322,14 @@ ON sessions(bed_id, status);
 CREATE INDEX IF NOT EXISTS idx_sessions_token_hash
 ON sessions(session_token_hash);
 
+-- Rate limit counters (per action+identifier). Each row stores the
+-- window_start epoch so the limiter can roll the counter over.
+CREATE TABLE IF NOT EXISTS rate_limit_buckets (
+  bucket_key TEXT PRIMARY KEY,
+  window_start INTEGER NOT NULL,
+  count INTEGER NOT NULL
+);
+
 -- At most one live (not yet finished/cancelled) session per bed.
 -- This is the database-level backstop against double-booking races.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_one_live_per_bed

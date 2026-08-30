@@ -25,6 +25,7 @@ import {
   verifyPassword,
   verifyTokenHash,
 } from "./auth";
+import { clientIp, rateLimit } from "./rate_limit";
 type Env = {
   Bindings: {
     DB: D1Database;
@@ -301,11 +302,30 @@ const loginRoute = createRoute({
       description: "Invalid credentials",
       content: { "application/json": { schema: ErrorSchema } },
     },
+    429: {
+      description: "Too many login attempts",
+      content: { "application/json": { schema: ErrorSchema } },
+    },
   },
 });
 
 app.openapi(loginRoute, async (c) => {
   const { email, password } = c.req.valid("json");
+
+  // Brute-force guard: cap attempts per IP within a 10-minute window.
+  // 30 attempts is generous for an admin typing their password but
+  // well below what a real brute-force needs.
+  const rl = await rateLimit({
+    action: "login_ip",
+    identifier: clientIp(c.req),
+    max: 30,
+    windowSeconds: 600,
+    db: c.env.DB,
+  });
+  if (!rl.allowed) {
+    c.header("Retry-After", String(rl.retryAfterSeconds));
+    return c.json({ error: "Too many attempts. Try again later." }, 429);
+  }
 
   const user = await get<{
     id: number;
@@ -1371,11 +1391,27 @@ const createClient = createRoute({
   responses: {
     201: { description: "Created", content: { "application/json": { schema: z.object({ client: ClientSchema }) } } },
     404: { description: "Not found", content: { "application/json": { schema: ErrorSchema } } },
+    429: { description: "Too many requests", content: { "application/json": { schema: ErrorSchema } } },
   },
 });
 
 app.openapi(createClient, async (c) => {
   const body = c.req.valid("json");
+
+  // Anti-spam: limit anonymous client creation per IP. Legitimate
+  // bookings repeat this at most a handful of times per session.
+  const rl = await rateLimit({
+    action: "clients_create_ip",
+    identifier: clientIp(c.req),
+    max: 20,
+    windowSeconds: 600,
+    db: c.env.DB,
+  });
+  if (!rl.allowed) {
+    c.header("Retry-After", String(rl.retryAfterSeconds));
+    return c.json({ error: "Too many requests. Try again later." }, 429);
+  }
+
   const result = await run(
     "INSERT INTO clients (name, email, phone, notes) VALUES (?, ?, ?, ?)",
     [body.name, body.email || "", body.phone || "", body.notes || ""],
@@ -3390,6 +3426,14 @@ const createSolariumPayment = createRoute({
         },
       },
     },
+    429: {
+      description: "Too many requests",
+      content: {
+        "application/json": {
+          schema: ErrorSchema,
+        },
+      },
+    },
     500: {
       description: "Payment provider error",
       content: {
@@ -3403,6 +3447,21 @@ const createSolariumPayment = createRoute({
 
 app.openapi(createSolariumPayment, async (c) => {
   const body = c.req.valid("json");
+
+  // Anti-abuse: cap Stripe Checkout creations per IP. Each call costs
+  // us a Stripe API hit and creates a session row; a misbehaving
+  // client could otherwise drive up costs and pollute the DB.
+  const rl = await rateLimit({
+    action: "payments_create_ip",
+    identifier: clientIp(c.req),
+    max: 30,
+    windowSeconds: 600,
+    db: c.env.DB,
+  });
+  if (!rl.allowed) {
+    c.header("Retry-After", String(rl.retryAfterSeconds));
+    return c.json({ error: "Too many requests. Try again later." }, 429);
+  }
 
   if (!c.env.STRIPE_SECRET_KEY) {
     return c.json(
